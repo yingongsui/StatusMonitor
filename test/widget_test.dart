@@ -1,30 +1,37 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import 'package:status_monitor/main.dart';
+import 'package:status_monitor/app_state.dart';
 
 void main() {
-  testWidgets('HomeScreen displays correct info cards', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const SystemMonitorApp());
+  group('AppState telemetry helpers', () {
+    test('formatSpeed and formatFixedSpeed format bandwidth correctly', () {
+      expect(AppState.formatSpeed(0), '0 B/s');
+      expect(AppState.formatSpeed(512), '512 B/s');
+      expect(AppState.formatSpeed(2048), '2.0 KB/s');
+      expect(AppState.formatSpeed(15 * 1024), '15 KB/s');
+      expect(AppState.formatSpeed(2 * 1024 * 1024), '2.0 MB/s');
+      expect(AppState.formatFixedSpeed(0).length, 10);
+      expect(AppState.formatFixedSpeed(1024 * 5).length, 10);
+      expect(AppState.formatFixedSpeed(1024 * 1024 * 3).length, 10);
+    });
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    test('addCpuData, addMemData and addNetData update sliding windows and stats', () {
+      final state = AppState();
+      state.addCpuData(40.0, 20.0);
+      state.addCpuData(80.0, 60.0);
+      expect(state.currentCpuTimeUsage, 80.0);
+      expect(state.currentCpuFreqUsage, 60.0);
+      expect(state.maxCpuTimeUsage, 80.0);
+      expect(state.maxCpuFreqUsage, 60.0);
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
+      state.addMemData(55.5);
+      expect(state.currentMemUsage, 55.5);
+      expect(state.maxMemUsage, 55.5);
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+      state.addNetData(2048.0, 1024.0);
+      expect(state.currentDownSpeedKb, 2.0);
+      expect(state.currentUpSpeedKb, 1.0);
+      expect(state.maxDownSpeedKb, 2.0);
+      expect(state.maxUpSpeedKb, 1.0);
+    });
   });
 }

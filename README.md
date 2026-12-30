@@ -10,7 +10,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Built%20with-AI-8A2BE2?logo=googlegemini&logoColor=white" alt="Built with AI" />
-  <img src="https://img.shields.io/badge/Version-v2.0.0-cyan" alt="Version" />
+  <img src="https://img.shields.io/badge/Version-v2.1.0-cyan" alt="Version" />
   <img src="https://img.shields.io/badge/Platform-Android-green?logo=android" alt="Platform" />
   <img src="https://img.shields.io/badge/Flutter-3.x-blue?logo=flutter" alt="Flutter" />
   <img src="https://img.shields.io/badge/Architecture-ARM64--v8a-orange" alt="Architecture" />
@@ -35,9 +35,9 @@
 
 #### ⚡ 1. Real-Time CPU Telemetry
 - **Dual Computation Modes**:
-  - **Time-Occupied**: Measures kernel active vs. idle CPU time via `cpuidle` / `time_in_state` (with `/proc/stat` jiffies fallback).
-  - **Frequency-Weighted (DVFS)**: Dual-stage weighting combining intra-core frequency normalization `(freq * time) / maxFreq` and inter-core capacity scaling `maxFreq / ∑maxFreq`.
-- **Hardware Diagnostics**: Dedicated CPU & Hardware view showing per-core microarchitecture detection (ARM Cortex & Qualcomm Oryon V1/V2) and live `cur / max` MHz frequencies.
+  - **Time-Occupied**: Measures kernel idle vs. active CPU time via `cpuidle` against monotonic `SystemClock.elapsedRealtime()` wall-clock deltas (with `/proc/stat` jiffies fallback), preventing offline or deep C-state big-core distortion.
+  - **Frequency-Weighted (DVFS)**: Dual-stage weighting combining intra-core frequency normalization `(freq * time) / maxFreq` and inter-core capacity scaling `maxFreq / ∑maxFreq`, with offline core zeroing and cached per-core max frequencies.
+- **Hardware Diagnostics**: Dedicated CPU & Hardware view showing per-core online/offline status, microarchitecture detection (ARM Cortex & Qualcomm Oryon V1/V2), and live `cur / max` MHz frequencies.
 - **Precision Line Charts**: Real-time `fl_chart` graphs with Min / Avg / Peak metrics, adaptive multi-line subtitles, and Dodger Blue (`#1E90FF`) + Orange (`#FF9100`) dual-metric styling.
 
 #### 💾 2. Memory (RAM) Tracking
@@ -78,7 +78,7 @@
 - **UI Framework**: Flutter (Dart)
 - **State Management**: `provider` (`ChangeNotifier`)
 - **Charting Engine**: `fl_chart`
-- **Native Android Core**: Kotlin (`MainActivity`, `MonitorForegroundService`, `LinkOpenerActivity`)
+- **Native Android Core**: Kotlin (`MainActivity`, `MonitorForegroundService`, `SystemTelemetryHelper`, `LinkOpenerActivity`)
 - **Platform Bridge**: Flutter `MethodChannel` (`com.example.statusbarshow/sysinfo`, `com.example.app/hardware`)
 - **Persistence**: `SharedPreferences`
 
@@ -133,9 +133,9 @@ storeFile=/path/to/upload-keystore.jks
 
 #### ⚡ 1. リアルタイム CPU テレメトリ・ハードウェア診断
 - **2種類の計算モード**：
-  - **時間占有率（Time-Occupied）**：カーネルの `cpuidle` と `time_in_state`（`/proc/stat` jiffies フォールバック対応）から CPU 稼働時間を算出。
-  - **周波数重み付け（Frequency-Weighted / DVFS）**：コア内の周波数正規化 `(freq * time) / maxFreq` とヘテロジニアス・コア容量重み付け `maxFreq / ∑maxFreq` により実負荷を正確に可視化。
-- **ハードウェア情報画面**：各 CPU コアのマイクロアーキテクチャ判定（ARM Cortex、Qualcomm Oryon V1/V2）とリアルタイム周波数（MHz）を確認可能。
+  - **時間占有率（Time-Occupied）**：`SystemClock.elapsedRealtime()` による単調経過時間を分母としてカーネルの `cpuidle` から正確な稼働率を算出（`/proc/stat` フォールバック対応）。ビッグコアのディープアイドルやオフライン遷移時の歪み・旧値固定を防止します。
+  - **周波数重み付け（Frequency-Weighted / DVFS）**：コア内の周波数正規化 `(freq * time) / maxFreq` とヘテロジニアス・コア容量重み付け `maxFreq / ∑maxFreq` により実負荷を正確に可視化（オフライン検出・最大周波数キャッシュ対応）。
+- **ハードウェア情報画面**：各 CPU コアのオンライン／オフライン状態、マイクロアーキテクチャ判定（ARM Cortex、Qualcomm Oryon V1/V2）、リアルタイム周波数（MHz）を確認可能。
 - **リアルタイムチャート**：最小値・平均値・ピーク値の統計表示、複数行折り返し対応サブタイトル、Dodger Blue（`#1E90FF`）と Orange（`#FF9100`）のデュアルメトリクス表示に対応。
 
 #### 💾 2. メモリ（RAM）監視
@@ -196,9 +196,9 @@ flutter build apk --release --target-platform android-arm64 --split-per-abi
 
 #### ⚡ 1. 实时 CPU 性能监控与硬件诊断
 - **双维度计算模式**：
-  - **时间占用率（Time-Occupied）**：读取内核 `cpuidle` 与 `time_in_state`（支持 `/proc/stat` jiffies 回退）统计各核心活跃时间占比。
-  - **频率加权负载（Frequency-Weighted / DVFS）**：采用核心内频率归一化 `(freq * time) / maxFreq` 与跨大小核容量加权 `maxFreq / ∑maxFreq`，真实反映多核异构处理器负载。
-- **硬件详情页**：支持实时查看每个 CPU 核心的实时频率 / 最大频率（MHz）以及微架构识别（ARM Cortex 与 Qualcomm Oryon V1/V2）。
+  - **时间占用率（Time-Occupied）**：以单调时钟 `SystemClock.elapsedRealtime()` 真实采样间隔为分母结合 `cpuidle` 统计活跃占比（支持 `/proc/stat` 回退），避免大核深度休眠或离线时的口径偏差与旧值锁死。
+  - **频率加权负载（Frequency-Weighted / DVFS）**：采用核心内频率归一化 `(freq * time) / maxFreq` 与跨大小核容量加权 `maxFreq / ∑maxFreq`，支持离线核心归零与最大频率缓存，真实反映异构多核负载。
+- **硬件详情页**：支持实时查看每个 CPU 核心的在线/离线状态、实时频率 / 最大频率（MHz）以及微架构识别（ARM Cortex 与 Qualcomm Oryon V1/V2）。
 - **高精度实时图表**：展示当前、最小、平均与峰值曲线，采用道奇蓝（`#1E90FF`）与橙色（`#FF9100`）双曲线区分，并支持图例切换与副标题自动换行。
 
 #### 💾 2. 内存（RAM）实时追踪

@@ -34,7 +34,6 @@ class UsageChart extends StatefulWidget {
   final String unit;
   final bool isEnabled;
   final double? fixedMaxY; // null for auto-scaling (e.g. network speed), 100 for percentage
-  final bool isCurved; // false = direct polyline to prevent 100% clipping; true = spline
 
   // Memory specific GB indicators
   final double? usedMemGb;
@@ -69,7 +68,6 @@ class UsageChart extends StatefulWidget {
     this.unit = '%',
     this.isEnabled = true,
     this.fixedMaxY = 100.0,
-    this.isCurved = false, // Direct straight polyline
     this.usedMemGb,
     this.totalMemGb,
   });
@@ -160,7 +158,6 @@ class _UsageChartState extends State<UsageChart> {
     final activeMax = isSecondary ? (widget.secondaryMaxVal ?? effectiveMax) : effectiveMax;
     final activeAvg = isSecondary ? (widget.secondaryAvgVal ?? effectiveAvg) : effectiveAvg;
 
-    _getStatusColor(effectiveCurrent);
     final textColor = isDark ? Colors.white : Colors.black87;
     final subTextColor = isDark ? Colors.white54 : Colors.black45;
     final gridLineColor = isDark

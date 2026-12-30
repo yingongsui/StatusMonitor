@@ -34,10 +34,11 @@ class _HardwareInfoScreenState extends State<HardwareInfoScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      _startPolling();
-    } else if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.hidden) {
+      if (_pollingTimer == null) {
+        _startPolling();
+      }
+    } else if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      // Keep polling during AppLifecycleState.inactive (e.g. another app's mini-window / split-screen)
       _stopPolling();
     }
   }
@@ -216,13 +217,18 @@ class _HardwareInfoScreenState extends State<HardwareInfoScreen>
                 final coreId = c['id'] ?? 'Core';
                 final freq = c['freq'] ?? '0 MHz / 0 MHz';
                 final arch = c['arch'] ?? 'ARMv8/v9';
+                final isOnline = c['online'] != '0';
 
                 // Calculate progress ratio if available
-                double ratio = 0.5;
-                final curMhz = double.tryParse(c['curFreqMhz'] ?? '');
-                final maxMhz = double.tryParse(c['maxFreqMhz'] ?? '');
-                if (curMhz != null && maxMhz != null && maxMhz > 0) {
-                  ratio = (curMhz / maxMhz).clamp(0.0, 1.0);
+                double ratio = 0.0;
+                if (isOnline) {
+                  final curMhz = double.tryParse(c['curFreqMhz'] ?? '');
+                  final maxMhz = double.tryParse(c['maxFreqMhz'] ?? '');
+                  if (curMhz != null && maxMhz != null && maxMhz > 0) {
+                    ratio = (curMhz / maxMhz).clamp(0.0, 1.0);
+                  } else {
+                    ratio = 0.5;
+                  }
                 }
 
                 return Container(
@@ -247,10 +253,15 @@ class _HardwareInfoScreenState extends State<HardwareInfoScreen>
                               Container(
                                 padding: const EdgeInsets.all(8),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFF1E90FF).withValues(alpha: 0.12),
+                                  color: (isOnline ? const Color(0xFF1E90FF) : Colors.grey)
+                                      .withValues(alpha: 0.12),
                                   borderRadius: BorderRadius.circular(8),
                                 ),
-                                child: const Icon(Icons.memory_rounded, color: Color(0xFF1E90FF), size: 20),
+                                child: Icon(
+                                  Icons.memory_rounded,
+                                  color: isOnline ? const Color(0xFF1E90FF) : Colors.grey,
+                                  size: 20,
+                                ),
                               ),
                               const SizedBox(width: 10),
                               Text(
@@ -265,15 +276,16 @@ class _HardwareInfoScreenState extends State<HardwareInfoScreen>
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                             decoration: BoxDecoration(
-                              color: const Color(0xFF00E676).withValues(alpha: 0.15),
+                              color: (isOnline ? const Color(0xFF00E676) : Colors.grey)
+                                  .withValues(alpha: 0.15),
                               borderRadius: BorderRadius.circular(6),
                             ),
-                            child: const Text(
-                              "ONLINE",
+                            child: Text(
+                              isOnline ? "ONLINE" : "OFFLINE",
                               style: TextStyle(
                                 fontSize: 10,
                                 fontWeight: FontWeight.bold,
-                                color: Color(0xFF00E676),
+                                color: isOnline ? const Color(0xFF00E676) : Colors.grey,
                               ),
                             ),
                           ),

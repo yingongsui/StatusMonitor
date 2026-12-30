@@ -28,7 +28,7 @@ class AppState extends ChangeNotifier {
 
   // --- Status Bar Notification Settings ---
   bool _isStatusBarEnabled = true;
-  String _statusBarMode = "both"; // "usage", "speed", "both"
+  String _statusBarMode = "usage"; // "usage", "speed", "both"
   String _statusBarCpuMetric = "time"; // "time" (Time-Occupied) or "freq" (Frequency-Weighted)
 
   bool get isStatusBarEnabled => _isStatusBarEnabled;
@@ -56,7 +56,6 @@ class AppState extends ChangeNotifier {
   double _totalMemGb = 8.0;
   double get totalMemGb => _totalMemGb;
   double get usedMemGb => (_totalMemGb * (currentMemUsage / 100.0)).clamp(0.0, _totalMemGb);
-  double get freeMemGb => (_totalMemGb - usedMemGb).clamp(0.0, _totalMemGb);
 
   void setTotalMemory(double totalGb) {
     if (totalGb > 0 && totalGb != _totalMemGb) {
@@ -126,8 +125,6 @@ class AppState extends ChangeNotifier {
     (i) => FlSpot(i.toDouble(), 0),
   );
 
-  List<FlSpot> get cpuSpots => cpuTimeSpots;
-
   // --- Memory Telemetry ---
   List<FlSpot> memSpots = List.generate(
     maxDataPoints,
@@ -147,108 +144,77 @@ class AppState extends ChangeNotifier {
 
   double currentDownSpeedBytes = 0.0;
   double currentUpSpeedBytes = 0.0;
-  double _smoothedDownBytes = 0.0;
-  double _smoothedUpBytes = 0.0;
+
+  static double _minOf(List<FlSpot> spots) {
+    if (spots.isEmpty) return 0.0;
+    var minVal = spots.first.y;
+    for (var i = 1; i < spots.length; i++) {
+      if (spots[i].y < minVal) minVal = spots[i].y;
+    }
+    return minVal;
+  }
+
+  static double _maxOf(List<FlSpot> spots) {
+    if (spots.isEmpty) return 0.0;
+    var maxVal = spots.first.y;
+    for (var i = 1; i < spots.length; i++) {
+      if (spots[i].y > maxVal) maxVal = spots[i].y;
+    }
+    return maxVal;
+  }
+
+  static double _avgOf(List<FlSpot> spots) {
+    if (spots.isEmpty) return 0.0;
+    var sum = 0.0;
+    for (final s in spots) {
+      sum += s.y;
+    }
+    return sum / spots.length;
+  }
+
+  static List<FlSpot> _shiftWindow(List<FlSpot> spots, double nextValue) {
+    return List<FlSpot>.generate(maxDataPoints, (i) {
+      if (i < maxDataPoints - 1) {
+        return FlSpot(i.toDouble(), spots[i + 1].y);
+      }
+      return FlSpot(i.toDouble(), nextValue);
+    });
+  }
 
   // --- Statistics for Time-Occupied CPU Usage ---
   double get currentCpuTimeUsage => cpuTimeSpots.isNotEmpty ? cpuTimeSpots.last.y : 0.0;
-  double get currentCpuUsage => currentCpuTimeUsage;
-
-  double get minCpuTimeUsage {
-    if (cpuTimeSpots.isEmpty) return 0.0;
-    return cpuTimeSpots.map((s) => s.y).reduce((a, b) => a < b ? a : b);
-  }
-
-  double get maxCpuTimeUsage {
-    if (cpuTimeSpots.isEmpty) return 0.0;
-    return cpuTimeSpots.map((s) => s.y).reduce((a, b) => a > b ? a : b);
-  }
-
-  double get avgCpuTimeUsage {
-    if (cpuTimeSpots.isEmpty) return 0.0;
-    final sum = cpuTimeSpots.map((s) => s.y).reduce((a, b) => a + b);
-    return sum / cpuTimeSpots.length;
-  }
+  double get minCpuTimeUsage => _minOf(cpuTimeSpots);
+  double get maxCpuTimeUsage => _maxOf(cpuTimeSpots);
+  double get avgCpuTimeUsage => _avgOf(cpuTimeSpots);
 
   // --- Statistics for Frequency-Weighted CPU Usage ---
   double get currentCpuFreqUsage => cpuFreqSpots.isNotEmpty ? cpuFreqSpots.last.y : 0.0;
-
-  double get minCpuFreqUsage {
-    if (cpuFreqSpots.isEmpty) return 0.0;
-    return cpuFreqSpots.map((s) => s.y).reduce((a, b) => a < b ? a : b);
-  }
-
-  double get maxCpuFreqUsage {
-    if (cpuFreqSpots.isEmpty) return 0.0;
-    return cpuFreqSpots.map((s) => s.y).reduce((a, b) => a > b ? a : b);
-  }
-
-  double get avgCpuFreqUsage {
-    if (cpuFreqSpots.isEmpty) return 0.0;
-    final sum = cpuFreqSpots.map((s) => s.y).reduce((a, b) => a + b);
-    return sum / cpuFreqSpots.length;
-  }
+  double get minCpuFreqUsage => _minOf(cpuFreqSpots);
+  double get maxCpuFreqUsage => _maxOf(cpuFreqSpots);
+  double get avgCpuFreqUsage => _avgOf(cpuFreqSpots);
 
   // --- Statistics for Memory Usage ---
   double get currentMemUsage => memSpots.isNotEmpty ? memSpots.last.y : 0.0;
-
-  double get minMemUsage {
-    if (memSpots.isEmpty) return 0.0;
-    return memSpots.map((s) => s.y).reduce((a, b) => a < b ? a : b);
-  }
-
-  double get maxMemUsage {
-    if (memSpots.isEmpty) return 0.0;
-    return memSpots.map((s) => s.y).reduce((a, b) => a > b ? a : b);
-  }
-
-  double get avgMemUsage {
-    if (memSpots.isEmpty) return 0.0;
-    final sum = memSpots.map((s) => s.y).reduce((a, b) => a + b);
-    return sum / memSpots.length;
-  }
+  double get minMemUsage => _minOf(memSpots);
+  double get maxMemUsage => _maxOf(memSpots);
+  double get avgMemUsage => _avgOf(memSpots);
 
   // --- Statistics for Network Speed ---
   double get currentDownSpeedKb => currentDownSpeedBytes / 1024.0;
   double get currentUpSpeedKb => currentUpSpeedBytes / 1024.0;
   double get currentTotalSpeedBytes => currentDownSpeedBytes + currentUpSpeedBytes;
-  double get currentTotalSpeedKb => currentTotalSpeedBytes / 1024.0;
 
   String get currentDownSpeedFormatted => formatSpeed(currentDownSpeedBytes);
   String get currentUpSpeedFormatted => formatSpeed(currentUpSpeedBytes);
   String get currentTotalSpeedFormatted => formatFixedSpeed(currentTotalSpeedBytes);
 
-  double get minDownSpeedKb {
-    if (netDownSpots.isEmpty) return 0.0;
-    return netDownSpots.map((s) => s.y).reduce((a, b) => a < b ? a : b);
-  }
+  double get minDownSpeedKb => _minOf(netDownSpots);
+  double get maxDownSpeedKb => _maxOf(netDownSpots);
+  double get avgDownSpeedKb => _avgOf(netDownSpots);
 
-  double get maxDownSpeedKb {
-    if (netDownSpots.isEmpty) return 0.0;
-    return netDownSpots.map((s) => s.y).reduce((a, b) => a > b ? a : b);
-  }
-
-  double get avgDownSpeedKb {
-    if (netDownSpots.isEmpty) return 0.0;
-    final sum = netDownSpots.map((s) => s.y).reduce((a, b) => a + b);
-    return sum / netDownSpots.length;
-  }
-
-  double get minUpSpeedKb {
-    if (netUpSpots.isEmpty) return 0.0;
-    return netUpSpots.map((s) => s.y).reduce((a, b) => a < b ? a : b);
-  }
-
-  double get maxUpSpeedKb {
-    if (netUpSpots.isEmpty) return 0.0;
-    return netUpSpots.map((s) => s.y).reduce((a, b) => a > b ? a : b);
-  }
-
-  double get avgUpSpeedKb {
-    if (netUpSpots.isEmpty) return 0.0;
-    final sum = netUpSpots.map((s) => s.y).reduce((a, b) => a + b);
-    return sum / netUpSpots.length;
-  }
+  double get minUpSpeedKb => _minOf(netUpSpots);
+  double get maxUpSpeedKb => _maxOf(netUpSpots);
+  double get avgUpSpeedKb => _avgOf(netUpSpots);
 
   // Robust speed formatter preventing erratic fractional digit flickering
   static String formatSpeed(double bytesPerSec) {
@@ -303,36 +269,16 @@ class AppState extends ChangeNotifier {
     });
   }
 
-  void updateCpuSettings(bool enabled, [double? interval]) {
+  void updateCpuSettings(bool enabled) {
     _isCpuEnabled = enabled;
-    if (interval != null) {
-      _cpuInterval = interval;
-      _memInterval = interval;
-    }
     notifyListeners();
-    SharedPreferences.getInstance().then((p) {
-      p.setBool(_keyCpuEnabled, enabled);
-      if (interval != null) {
-        p.setDouble(_keyCpuInterval, interval);
-        p.setDouble(_keyMemInterval, interval);
-      }
-    });
+    SharedPreferences.getInstance().then((p) => p.setBool(_keyCpuEnabled, enabled));
   }
 
-  void updateMemSettings(bool enabled, [double? interval]) {
+  void updateMemSettings(bool enabled) {
     _isMemEnabled = enabled;
-    if (interval != null) {
-      _cpuInterval = interval;
-      _memInterval = interval;
-    }
     notifyListeners();
-    SharedPreferences.getInstance().then((p) {
-      p.setBool(_keyMemEnabled, enabled);
-      if (interval != null) {
-        p.setDouble(_keyCpuInterval, interval);
-        p.setDouble(_keyMemInterval, interval);
-      }
-    });
+    SharedPreferences.getInstance().then((p) => p.setBool(_keyMemEnabled, enabled));
   }
 
   void updateNetSettings(bool enabled, double interval) {
@@ -395,75 +341,27 @@ class AppState extends ChangeNotifier {
     final clampedTime = timeUsage.clamp(0.0, 100.0);
     final clampedFreq = (freqUsage ?? timeUsage).clamp(0.0, 100.0);
 
-    final updatedTime = List<FlSpot>.generate(maxDataPoints, (i) {
-      if (i < maxDataPoints - 1) {
-        return FlSpot(i.toDouble(), cpuTimeSpots[i + 1].y);
-      } else {
-        return FlSpot(i.toDouble(), clampedTime);
-      }
-    });
-
-    final updatedFreq = List<FlSpot>.generate(maxDataPoints, (i) {
-      if (i < maxDataPoints - 1) {
-        return FlSpot(i.toDouble(), cpuFreqSpots[i + 1].y);
-      } else {
-        return FlSpot(i.toDouble(), clampedFreq);
-      }
-    });
-
-    cpuTimeSpots = updatedTime;
-    cpuFreqSpots = updatedFreq;
+    cpuTimeSpots = _shiftWindow(cpuTimeSpots, clampedTime);
+    cpuFreqSpots = _shiftWindow(cpuFreqSpots, clampedFreq);
     notifyListeners();
   }
 
   // --- Shift Window for Memory ---
   void addMemData(double newValue) {
-    final clamped = newValue.clamp(0.0, 100.0);
-    final updated = List<FlSpot>.generate(maxDataPoints, (i) {
-      if (i < maxDataPoints - 1) {
-        return FlSpot(i.toDouble(), memSpots[i + 1].y);
-      } else {
-        return FlSpot(i.toDouble(), clamped);
-      }
-    });
-    memSpots = updated;
+    memSpots = _shiftWindow(memSpots, newValue.clamp(0.0, 100.0));
     notifyListeners();
   }
 
-  // --- Shift Window for Network (with Low-Pass EMA filter) ---
+  // --- Shift Window for Network (already EMA-smoothed in native sampler) ---
   void addNetData(double downBytes, double upBytes) {
-    const alpha = 0.45;
-    _smoothedDownBytes = _smoothedDownBytes == 0.0
-        ? downBytes
-        : (alpha * downBytes) + ((1.0 - alpha) * _smoothedDownBytes);
-    _smoothedUpBytes = _smoothedUpBytes == 0.0
-        ? upBytes
-        : (alpha * upBytes) + ((1.0 - alpha) * _smoothedUpBytes);
+    currentDownSpeedBytes = downBytes.clamp(0.0, double.infinity);
+    currentUpSpeedBytes = upBytes.clamp(0.0, double.infinity);
 
-    currentDownSpeedBytes = _smoothedDownBytes;
-    currentUpSpeedBytes = _smoothedUpBytes;
+    final downKb = (currentDownSpeedBytes / 1024.0).clamp(0.0, 1000000.0);
+    final upKb = (currentUpSpeedBytes / 1024.0).clamp(0.0, 1000000.0);
 
-    final downKb = (_smoothedDownBytes / 1024.0).clamp(0.0, 1000000.0);
-    final upKb = (_smoothedUpBytes / 1024.0).clamp(0.0, 1000000.0);
-
-    final updatedDown = List<FlSpot>.generate(maxDataPoints, (i) {
-      if (i < maxDataPoints - 1) {
-        return FlSpot(i.toDouble(), netDownSpots[i + 1].y);
-      } else {
-        return FlSpot(i.toDouble(), downKb);
-      }
-    });
-
-    final updatedUp = List<FlSpot>.generate(maxDataPoints, (i) {
-      if (i < maxDataPoints - 1) {
-        return FlSpot(i.toDouble(), netUpSpots[i + 1].y);
-      } else {
-        return FlSpot(i.toDouble(), upKb);
-      }
-    });
-
-    netDownSpots = updatedDown;
-    netUpSpots = updatedUp;
+    netDownSpots = _shiftWindow(netDownSpots, downKb);
+    netUpSpots = _shiftWindow(netUpSpots, upKb);
     notifyListeners();
   }
 }

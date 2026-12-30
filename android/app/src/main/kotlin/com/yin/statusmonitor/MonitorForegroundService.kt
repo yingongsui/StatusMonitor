@@ -1,6 +1,5 @@
 package com.yin.statusmonitor
 
-import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -22,7 +21,6 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.Icon
-import android.net.TrafficStats
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -35,7 +33,6 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.LinearLayout
-import java.io.File
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -68,6 +65,8 @@ class MonitorForegroundService : Service() {
         private const val KEY_FLOATING_Y = "floating_pos_y"
 
         // Latest telemetry accessible to Flutter Activity
+        @Volatile
+        var isServiceActive: Boolean = false
         var latestCpuTime: Double = 0.0
         var latestCpuFreq: Double = 0.0
         var latestDownSpeed: Double = 0.0
@@ -177,17 +176,9 @@ class MonitorForegroundService : Service() {
             .apply()
     }
 
-    // CPU telemetry tracking
-    private var coreCount = max(1, Runtime.getRuntime().availableProcessors())
-    private var prevCpuTimes: Array<Array<Long>>? = null
-    private var lastCpuUsage = Array(coreCount) { intArrayOf(0, 0) }
-
-    // Network telemetry tracking
-    private var prevRxBytes = -1L
-    private var prevTxBytes = -1L
-    private var prevNetTimestamp = -1L
-    private var prevSmoothedDown = 0.0
-    private var prevSmoothedUp = 0.0
+    // Shared telemetry samplers
+    private val cpuSampler = CpuTelemetrySampler()
+    private val netSampler = NetworkTelemetrySampler()
 
     private val tickerRunnable = object : Runnable {
         override fun run() {
@@ -281,10 +272,12 @@ class MonitorForegroundService : Service() {
 
         if (!isRunning) {
             isRunning = true
+            isServiceActive = true
             if (isScreenOn) {
                 handler.post(tickerRunnable)
             }
         } else if (intervalChanged && isScreenOn) {
+            isServiceActive = true
             handler.removeCallbacks(tickerRunnable)
             handler.postDelayed(tickerRunnable, samplingInterval)
         }
@@ -311,12 +304,8 @@ class MonitorForegroundService : Service() {
                             isScreenOn = true
                             if (isRunning) {
                                 // Reset baselines to prevent skewed metrics over the sleep period
-                                prevCpuTimes = null
-                                prevRxBytes = -1L
-                                prevTxBytes = -1L
-                                prevNetTimestamp = -1L
-                                prevSmoothedDown = 0.0
-                                prevSmoothedUp = 0.0
+                                cpuSampler.reset()
+                                netSampler.reset()
 
                                 handler.removeCallbacks(tickerRunnable)
                                 handler.post(tickerRunnable)
@@ -341,6 +330,13 @@ class MonitorForegroundService : Service() {
 
     private fun stopMonitoring() {
         isRunning = false
+        isServiceActive = false
+        latestCpuTime = 0.0
+        latestCpuFreq = 0.0
+        latestDownSpeed = 0.0
+        latestUpSpeed = 0.0
+        cpuSampler.reset()
+        netSampler.reset()
         isForegroundStarted = false
         currentForegroundNotifId = 0
         handler.removeCallbacks(tickerRunnable)
@@ -359,7 +355,6 @@ class MonitorForegroundService : Service() {
     }
 
     override fun onDestroy() {
-        unregisterScreenReceiver()
         stopMonitoring()
         super.onDestroy()
     }
@@ -488,7 +483,7 @@ class MonitorForegroundService : Service() {
     // Main periodic sampling executed continuously in the foreground background service
     private fun sampleAndNotify() {
         if (isCpuMonEnabled) {
-            val (cpuTime, cpuFreq) = computeCpuUsage()
+            val (cpuTime, cpuFreq) = cpuSampler.sample(useFallbackOnInit = false)
             latestCpuTime = cpuTime
             latestCpuFreq = cpuFreq
         } else {
@@ -497,7 +492,7 @@ class MonitorForegroundService : Service() {
         }
 
         if (isMemMonEnabled) {
-            val (usedGb, totalGb) = computeMemoryUsage()
+            val (usedGb, totalGb) = SystemTelemetryHelper.getMemoryUsageGb(this)
             latestUsedMemGb = usedGb
             latestTotalMemGb = totalGb
         } else {
@@ -505,7 +500,7 @@ class MonitorForegroundService : Service() {
         }
 
         if (isNetMonEnabled) {
-            val (downSpeed, upSpeed) = computeNetworkSpeed()
+            val (downSpeed, upSpeed) = netSampler.sample()
             latestDownSpeed = downSpeed
             latestUpSpeed = upSpeed
         } else {
@@ -536,163 +531,6 @@ class MonitorForegroundService : Service() {
         }
 
         updateFloatingWindow()
-    }
-
-    // Exact Dual-Stage CPU calculation
-    private fun computeCpuUsage(): Pair<Double, Double> {
-        val detectedCores = getCoreCount()
-        if (lastCpuUsage.size != detectedCores) {
-            coreCount = detectedCores
-            lastCpuUsage = Array(coreCount) { intArrayOf(0, 0) }
-            prevCpuTimes = null
-        }
-
-        val currentCpuTimes = Array(coreCount) { i -> readCpuStatus(i) }
-        val prev = prevCpuTimes
-        if (prev == null || prev.size != coreCount) {
-            prevCpuTimes = currentCpuTimes
-            return Pair(latestCpuTime, latestCpuFreq)
-        }
-        prevCpuTimes = currentCpuTimes
-
-        val maxFreqs = LongArray(coreCount) { i ->
-            readFirstLine("/sys/devices/system/cpu/cpu$i/cpufreq/cpuinfo_max_freq").toLongOrNull() ?: 1L
-        }
-        val sumMaxFreq = max(1L, maxFreqs.sum())
-
-        var hasValidData = false
-        for (i in 0 until coreCount) {
-            val timeDelta = currentCpuTimes[i][2] - prev[i][2]
-            if (timeDelta > 0) {
-                val rawUsage1 = (currentCpuTimes[i][1] - prev[i][1]) * 100L / timeDelta
-                val rawUsage2 = 100L - (currentCpuTimes[i][0] - prev[i][0]) * 100L / timeDelta
-
-                lastCpuUsage[i][0] = rawUsage1.coerceIn(0L, 100L).toInt()
-                lastCpuUsage[i][1] = rawUsage2.coerceIn(0L, 100L).toInt()
-                hasValidData = true
-            }
-        }
-
-        if (hasValidData) {
-            var totalWeightedWork = 0.0
-            for (i in 0 until coreCount) {
-                totalWeightedWork += lastCpuUsage[i][0].toDouble() * maxFreqs[i].toDouble()
-            }
-            val avgWork = (totalWeightedWork / sumMaxFreq.toDouble()).coerceIn(0.0, 100.0)
-            val avgIdle = lastCpuUsage.map { it[1] }.average().coerceIn(0.0, 100.0)
-            return Pair(avgIdle, avgWork)
-        }
-
-        return Pair(latestCpuTime, latestCpuFreq)
-    }
-
-    private fun readCpuStatus(cpuIndex: Int): Array<Long> {
-        val root = "/sys/devices/system/cpu/cpu$cpuIndex"
-        val alltimePath = "$root/cpufreq/stats/time_in_state"
-        val maxFreqPath = "$root/cpufreq/cpuinfo_max_freq"
-
-        return try {
-            val maxFreq = readFirstLine(maxFreqPath).toLongOrNull() ?: 1L
-            var totalIdleTime = 0L
-            var j = 0
-            while (true) {
-                val stateIdlePath = "$root/cpuidle/state$j/time"
-                val file = File(stateIdlePath)
-                if (file.exists()) {
-                    val stateTime = file.readText().trim().toLongOrNull() ?: 0L
-                    totalIdleTime += stateTime
-                    j++
-                } else {
-                    break
-                }
-            }
-
-            val cpustate = arrayOf(totalIdleTime / 1000L, 0L, 0L)
-            val allTimeFile = File(alltimePath)
-            if (allTimeFile.exists() && allTimeFile.canRead()) {
-                allTimeFile.useLines { lines ->
-                    lines.forEach { line ->
-                        val parts = line.trim().split(Regex("\\s+"))
-                        if (parts.size >= 2) {
-                            val freq = parts[0].toLongOrNull() ?: 0L
-                            val time = (parts[1].toLongOrNull() ?: 0L) * 10L
-                            if (maxFreq > 0) {
-                                cpustate[1] += (freq * time) / maxFreq
-                            }
-                            cpustate[2] += time
-                        }
-                    }
-                }
-            }
-            cpustate
-        } catch (_: Exception) {
-            arrayOf(0L, 0L, 0L)
-        }
-    }
-
-    private fun computeMemoryUsage(): Pair<Double, Double> {
-        return try {
-            val actManager = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-            val memInfo = ActivityManager.MemoryInfo()
-            actManager.getMemoryInfo(memInfo)
-            val totalGb = memInfo.totalMem.toDouble() / (1024.0 * 1024.0 * 1024.0)
-            val usedGb = (memInfo.totalMem - memInfo.availMem).toDouble() / (1024.0 * 1024.0 * 1024.0)
-            Pair(usedGb, totalGb)
-        } catch (_: Exception) {
-            Pair(0.0, 8.0)
-        }
-    }
-
-    private fun computeNetworkSpeed(): Pair<Double, Double> {
-        val curRx = TrafficStats.getTotalRxBytes()
-        val curTx = TrafficStats.getTotalTxBytes()
-        val curTime = System.currentTimeMillis()
-
-        if (prevRxBytes == -1L || prevNetTimestamp == -1L) {
-            prevRxBytes = curRx
-            prevTxBytes = curTx
-            prevNetTimestamp = curTime
-            return Pair(0.0, 0.0)
-        }
-
-        val deltaSec = (curTime - prevNetTimestamp) / 1000.0
-        if (deltaSec <= 0.1) {
-            return Pair(prevSmoothedDown, prevSmoothedUp)
-        }
-
-        val deltaRx = if (curRx >= prevRxBytes) (curRx - prevRxBytes) else 0L
-        val deltaTx = if (curTx >= prevTxBytes) (curTx - prevTxBytes) else 0L
-
-        prevRxBytes = curRx
-        prevTxBytes = curTx
-        prevNetTimestamp = curTime
-
-        val instantDown = deltaRx.toDouble() / deltaSec
-        val instantUp = deltaTx.toDouble() / deltaSec
-
-        val alpha = 0.40
-        prevSmoothedDown = if (prevSmoothedDown == 0.0) instantDown else (alpha * instantDown) + ((1.0 - alpha) * prevSmoothedDown)
-        prevSmoothedUp = if (prevSmoothedUp == 0.0) instantUp else (alpha * instantUp) + ((1.0 - alpha) * prevSmoothedUp)
-
-        return Pair(prevSmoothedDown, prevSmoothedUp)
-    }
-
-    private fun getCoreCount(): Int {
-        val cpuDir = File("/sys/devices/system/cpu/")
-        val cpuFiles = cpuDir.listFiles { file -> file.name.matches("cpu\\d+".toRegex()) }
-        return if (cpuFiles != null && cpuFiles.isNotEmpty()) {
-            cpuFiles.size
-        } else {
-            max(1, Runtime.getRuntime().availableProcessors())
-        }
-    }
-
-    private fun readFirstLine(path: String): String {
-        return try {
-            File(path).bufferedReader().readLine()?.trim() ?: ""
-        } catch (_: Exception) {
-            ""
-        }
     }
 
     // Path transform based text rasterization to fill 100% of the canvas bounding box

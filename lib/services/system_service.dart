@@ -136,16 +136,6 @@ class SystemService {
     }
   }
 
-  // Check whether LinkOpenerActivity is currently enabled
-  static Future<bool> isLinkOpenerEnabled() async {
-    try {
-      final bool? res = await _channel.invokeMethod('isLinkOpenerEnabled');
-      return res ?? false;
-    } catch (_) {
-      return false;
-    }
-  }
-
   // Check whether StatusMonitor is currently the system default browser
   static Future<bool> isDefaultBrowser() async {
     try {

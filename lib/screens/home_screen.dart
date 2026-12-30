@@ -29,6 +29,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _activeNetEnabled = false;
 
   // Distinct simulation states for fallback
+  final _random = Random();
+  bool _isBackgrounded = false;
   double _simTimeCpu = 35.0;
   double _cpuTimeVelocity = 0.0;
   double _simFreqCpu = 18.0;
@@ -194,13 +196,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   // Realistic CPU load simulation generating two distinct curves
   void _stepSimulatedCpu() {
-    final random = Random();
-    _cpuTimeVelocity += (random.nextDouble() - 0.52) * 5.0;
+    _cpuTimeVelocity += (_random.nextDouble() - 0.52) * 5.0;
     _cpuTimeVelocity *= 0.68;
     _simTimeCpu += _cpuTimeVelocity;
 
-    if (random.nextDouble() < 0.06) {
-      _simTimeCpu += (random.nextDouble() * 25.0);
+    if (_random.nextDouble() < 0.06) {
+      _simTimeCpu += (_random.nextDouble() * 25.0);
     }
     _simTimeCpu = _simTimeCpu.clamp(3.0, 95.0);
 
@@ -211,19 +212,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   double _nextSimulatedMem() {
-    final random = Random();
-    final delta = (random.nextDouble() - 0.49) * 0.8;
+    final delta = (_random.nextDouble() - 0.49) * 0.8;
     _simMem = (_simMem + delta).clamp(30.0, 88.0);
     return _simMem;
   }
 
   void _stepSimulatedNetwork() {
-    final random = Random();
-    double targetDown = 12.0 * 1024.0 + random.nextDouble() * 28.0 * 1024.0;
-    double targetUp = 4.0 * 1024.0 + random.nextDouble() * 12.0 * 1024.0;
+    double targetDown = 12.0 * 1024.0 + _random.nextDouble() * 28.0 * 1024.0;
+    double targetUp = 4.0 * 1024.0 + _random.nextDouble() * 12.0 * 1024.0;
 
-    if (random.nextDouble() < 0.07) {
-      targetDown += (random.nextDouble() * 1.8 * 1024.0 * 1024.0);
+    if (_random.nextDouble() < 0.07) {
+      targetDown += (_random.nextDouble() * 1.8 * 1024.0 * 1024.0);
     }
 
     _simDownSpeed = (_simDownSpeed * 0.75) + (targetDown * 0.25);
@@ -242,10 +241,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      _syncTimers();
-    } else if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.hidden) {
+      if (_isBackgrounded) {
+        _isBackgrounded = false;
+        _syncTimers();
+        _sampleCpu();
+        _sampleMemory();
+        _sampleNetwork();
+      }
+    } else if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      // Keep polling during AppLifecycleState.inactive (e.g. another app's mini-window / split-screen)
+      _isBackgrounded = true;
       _cpuTimer?.cancel();
       _cpuTimer = null;
       _memTimer?.cancel();
@@ -375,6 +380,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             minVal: state.minDownSpeedKb,
             maxVal: state.maxDownSpeedKb,
             avgVal: state.avgDownSpeedKb,
+            secondaryMinVal: state.minUpSpeedKb,
+            secondaryMaxVal: state.maxUpSpeedKb,
+            secondaryAvgVal: state.avgUpSpeedKb,
             statFormatter: (kb) => AppState.formatSpeed(kb * 1024.0),
             primaryColor: const Color(0xFF00E676),
             secondaryColor: const Color(0xFF7C4DFF),
@@ -870,7 +878,7 @@ class SettingsDrawer extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      "v2.0.0 • Real-time System Monitor",
+                      "v2.1.0 • Real-time System Monitor",
                       style: TextStyle(
                         fontSize: 11,
                         color: isDark ? Colors.white54 : Colors.black54,
