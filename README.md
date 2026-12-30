@@ -10,7 +10,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Built%20with-AI-8A2BE2?logo=googlegemini&logoColor=white" alt="Built with AI" />
-  <img src="https://img.shields.io/badge/Version-v2.1.0-cyan" alt="Version" />
+  <img src="https://img.shields.io/badge/Version-v2.1.1-cyan" alt="Version" />
   <img src="https://img.shields.io/badge/Platform-Android-green?logo=android" alt="Platform" />
   <img src="https://img.shields.io/badge/Flutter-3.x-blue?logo=flutter" alt="Flutter" />
   <img src="https://img.shields.io/badge/Architecture-ARM64--v8a-orange" alt="Architecture" />

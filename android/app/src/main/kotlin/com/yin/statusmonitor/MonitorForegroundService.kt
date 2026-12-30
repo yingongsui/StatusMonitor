@@ -123,14 +123,51 @@ class MonitorForegroundService : Service() {
 
     private val serviceStartTime = System.currentTimeMillis()
 
-    // Bitmap and text cache to prevent unnecessary notification layout re-renders
-    private var lastUsageCpuText = ""
-    private var lastUsageMemText = ""
-    private var lastUsageBitmap: Bitmap? = null
+    // Cached bitmap renderers to prevent redundant canvas rasterization
+    private class CachedIconRenderer(private val refText: String) {
+        private var lastLine1 = ""
+        private var lastLine2 = ""
+        private var lastPx = 0
+        private var cached: Bitmap? = null
 
-    private var lastSpeedValText = ""
-    private var lastSpeedUnitText = ""
-    private var lastSpeedBitmap: Bitmap? = null
+        fun getOrRender(
+            line1: String,
+            line2: String,
+            px: Int,
+            render: (Array<String>, Int, String) -> Bitmap
+        ): Bitmap {
+            val bmp = cached
+            if (bmp != null && line1 == lastLine1 && line2 == lastLine2 && px == lastPx) {
+                return bmp
+            }
+            lastLine1 = line1
+            lastLine2 = line2
+            lastPx = px
+            return render(arrayOf(line1, line2), px, refText).also { cached = it }
+        }
+    }
+
+    private val usageIconCache = CachedIconRenderer("100%")
+    private val speedIconCache = CachedIconRenderer("99.9")
+    private val floatUsageIconCache = CachedIconRenderer("100%")
+    private val floatSpeedIconCache = CachedIconRenderer("99.9")
+
+    // Cached notification content to skip redundant NotificationManager IPC calls
+    private var lastUsageNotifKey = ""
+    private var lastSpeedNotifKey = ""
+
+    // Reusable drawing objects (all bitmap renders execute on the main looper)
+    private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+        textSize = 100f
+    }
+    private val reusableRefPath = Path()
+    private val reusableGlyphPath = Path()
+    private val reusableRefBounds = RectF()
+    private val reusableGlyphBounds = RectF()
+    private val reusableDstRect = RectF()
+    private val reusableMatrix = Matrix()
 
     private val handler = Handler(Looper.getMainLooper())
     private var isRunning = false
@@ -339,6 +376,8 @@ class MonitorForegroundService : Service() {
         netSampler.reset()
         isForegroundStarted = false
         currentForegroundNotifId = 0
+        lastUsageNotifKey = ""
+        lastSpeedNotifKey = ""
         handler.removeCallbacks(tickerRunnable)
         removeFloatingWindow()
         unregisterScreenReceiver()
@@ -420,18 +459,40 @@ class MonitorForegroundService : Service() {
         }
     }
 
+    private fun formatUsageTexts(cpuPercent: Double, usedMemGb: Double): Pair<String, String> {
+        val cpuText = if (isCpuMonEnabled) "${cpuPercent.roundToInt().coerceIn(0, 100)}%" else "--"
+        val memText = if (isMemMonEnabled) "${String.format("%.1f", usedMemGb)}G" else "--"
+        return Pair(cpuText, memText)
+    }
+
+    private fun formatUsageContentText(activeCpu: Double): String {
+        val cpuPart = if (isCpuMonEnabled) "CPU: ${activeCpu.roundToInt().coerceIn(0, 100)}%" else "CPU: Off"
+        val memPart = if (isMemMonEnabled) {
+            "RAM: ${String.format("%.1f", latestUsedMemGb)} / ${String.format("%.1f", latestTotalMemGb)} GB"
+        } else {
+            "RAM: Off"
+        }
+        return "$cpuPart | $memPart"
+    }
+
+    private fun formatSpeedContentText(): String {
+        val (downVal, downUnit) = if (isNetMonEnabled) formatSpeedComponents(latestDownSpeed) else Pair("--", "KB/s")
+        val (upVal, upUnit) = if (isNetMonEnabled) formatSpeedComponents(latestUpSpeed) else Pair("--", "KB/s")
+        return "↓ $downVal $downUnit | ↑ $upVal $upUnit"
+    }
+
     private fun buildUsageNotification(): Notification {
         val activeCpu = if (currentCpuMetric == "time") latestCpuTime else latestCpuFreq
-        val cpuLabel = "CPU"
-        val usageIconBitmap = createUsageIconBitmap(activeCpu, latestUsedMemGb)
+        val (cpuText, memText) = formatUsageTexts(activeCpu, latestUsedMemGb)
+        val usageIconBitmap = usageIconCache.getOrRender(cpuText, memText, 96) { lines, px, ref ->
+            createBitmapFromString(lines, size = 0.60f, px = px, refText = ref)
+        }
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_USAGE)
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
         }
-        val cpuPart = if (isCpuMonEnabled) "$cpuLabel: ${activeCpu.roundToInt().coerceIn(0, 100)}%" else "CPU: Off"
-        val memPart = if (isMemMonEnabled) "RAM: ${String.format("%.1f", latestUsedMemGb)} / ${String.format("%.1f", latestTotalMemGb)} GB" else "RAM: Off"
 
         return builder.apply {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -440,7 +501,7 @@ class MonitorForegroundService : Service() {
                 setSmallIcon(android.R.drawable.stat_notify_sync)
             }
             setContentTitle("Resource Usage")
-            setContentText("$cpuPart | $memPart")
+            setContentText(formatUsageContentText(activeCpu))
             setOngoing(true)
             setOnlyAlertOnce(true)
             setWhen(serviceStartTime + 1000L) // Stable timestamp ensures deterministic position
@@ -452,9 +513,10 @@ class MonitorForegroundService : Service() {
     }
 
     private fun buildSpeedNotification(): Notification {
-        val (speedVal, speedUnit) = formatSpeedComponents(latestDownSpeed)
-        val (upVal, upUnit) = formatSpeedComponents(latestUpSpeed)
-        val speedIconBitmap = createSpeedIconBitmap(latestDownSpeed)
+        val (speedVal, speedUnit) = if (isNetMonEnabled) formatSpeedComponents(latestDownSpeed) else Pair("--", "KB/s")
+        val speedIconBitmap = speedIconCache.getOrRender(speedVal, speedUnit, 96) { lines, px, ref ->
+            createBitmapFromString(lines, size = 0.60f, px = px, refText = ref)
+        }
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_SPEED)
         } else {
@@ -469,7 +531,7 @@ class MonitorForegroundService : Service() {
                 setSmallIcon(android.R.drawable.stat_sys_download)
             }
             setContentTitle("Network Speed")
-            setContentText("↓ $speedVal $speedUnit | ↑ $upVal $upUnit")
+            setContentText(formatSpeedContentText())
             setOngoing(true)
             setOnlyAlertOnce(true)
             setWhen(serviceStartTime) // Consistently after usage notification
@@ -515,17 +577,30 @@ class MonitorForegroundService : Service() {
             val showSpeed = currentMode == "speed" || currentMode == "both"
 
             if (showUsage) {
-                nm.notify(NOTIF_ID_USAGE, buildUsageNotification())
+                val activeCpu = if (currentCpuMetric == "time") latestCpuTime else latestCpuFreq
+                val usageKey = formatUsageContentText(activeCpu)
+                if (usageKey != lastUsageNotifKey) {
+                    lastUsageNotifKey = usageKey
+                    nm.notify(NOTIF_ID_USAGE, buildUsageNotification())
+                }
             } else {
+                lastUsageNotifKey = ""
                 nm.cancel(NOTIF_ID_USAGE)
             }
 
             if (showSpeed) {
-                nm.notify(NOTIF_ID_SPEED, buildSpeedNotification())
+                val speedKey = formatSpeedContentText()
+                if (speedKey != lastSpeedNotifKey) {
+                    lastSpeedNotifKey = speedKey
+                    nm.notify(NOTIF_ID_SPEED, buildSpeedNotification())
+                }
             } else {
+                lastSpeedNotifKey = ""
                 nm.cancel(NOTIF_ID_SPEED)
             }
         } else {
+            lastUsageNotifKey = ""
+            lastSpeedNotifKey = ""
             nm.cancel(NOTIF_ID_SPEED)
             nm.notify(NOTIF_ID_USAGE, buildServiceNotification())
         }
@@ -537,16 +612,13 @@ class MonitorForegroundService : Service() {
     fun createBitmapFromString(stateValue: Array<String>, size: Float, px: Int = 96, refText: String? = null): Bitmap {
         val bitmap = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
-            textSize = 100f // Reference font size for path generation
-        }
         val gap = px * 0.06f                 // Tight vertical gap between lines
         val h1 = (px - gap) * size           // Height allocated to first line
 
-        drawFitted(canvas, paint, stateValue[0], RectF(0f, 0f, px.toFloat(), h1), refText = refText)
-        drawFitted(canvas, paint, stateValue[1], RectF(0f, h1 + gap, px.toFloat(), px.toFloat()))
+        reusableDstRect.set(0f, 0f, px.toFloat(), h1)
+        drawFitted(canvas, iconPaint, stateValue[0], reusableDstRect, refText = refText)
+        reusableDstRect.set(0f, h1 + gap, px.toFloat(), px.toFloat())
+        drawFitted(canvas, iconPaint, stateValue[1], reusableDstRect)
         return bitmap
     }
 
@@ -554,55 +626,23 @@ class MonitorForegroundService : Service() {
     private fun drawFitted(canvas: Canvas, paint: Paint, text: String, dst: RectF, refText: String? = null, maxStretch: Float = 1.35f) {
         if (text.isEmpty()) return
         val measureText = refText ?: text
-        val refPath = Path()
-        paint.getTextPath(measureText, 0, measureText.length, 0f, 0f, refPath)
-        val refB = RectF().also { refPath.computeBounds(it, true) }
+        reusableRefPath.reset()
+        paint.getTextPath(measureText, 0, measureText.length, 0f, 0f, reusableRefPath)
+        reusableRefPath.computeBounds(reusableRefBounds, true)
 
-        val path = Path()
-        paint.getTextPath(text, 0, text.length, 0f, 0f, path)
-        val b = RectF().also { path.computeBounds(it, true) }
-        if (refB.width() <= 0f || refB.height() <= 0f || b.height() <= 0f) return
+        reusableGlyphPath.reset()
+        paint.getTextPath(text, 0, text.length, 0f, 0f, reusableGlyphPath)
+        reusableGlyphPath.computeBounds(reusableGlyphBounds, true)
+        if (reusableRefBounds.width() <= 0f || reusableRefBounds.height() <= 0f || reusableGlyphBounds.height() <= 0f) return
 
-        val sy = dst.height() / refB.height()
-        val sx = minOf(dst.width() / refB.width(), sy * maxStretch)
-        val m = Matrix().apply {
-            postTranslate(-b.left, -b.top)
-            postScale(sx, sy)
-            postTranslate(dst.left + (dst.width() - b.width() * sx) / 2f, dst.top)
-        }
-        path.transform(m)
-        canvas.drawPath(path, paint)
-    }
-
-    private fun createUsageIconBitmap(cpuPercent: Double, usedMemGb: Double): Bitmap {
-        val cpuText = if (isCpuMonEnabled) "${cpuPercent.roundToInt().coerceIn(0, 100)}%" else "--"
-        val memText = if (isMemMonEnabled) "${String.format("%.1f", usedMemGb)}G" else "--"
-        val cached = lastUsageBitmap
-        if (cached != null && cpuText == lastUsageCpuText && memText == lastUsageMemText) {
-            return cached
-        }
-        lastUsageCpuText = cpuText
-        lastUsageMemText = memText
-        val bmp = createBitmapFromString(arrayOf(cpuText, memText), size = 0.60f, px = 96, refText = "100%")
-        lastUsageBitmap = bmp
-        return bmp
-    }
-
-    private fun createSpeedIconBitmap(downSpeedBytes: Double): Bitmap {
-        val (speedVal, speedUnit) = if (isNetMonEnabled) {
-            formatSpeedComponents(downSpeedBytes)
-        } else {
-            Pair("--", "KB/s")
-        }
-        val cached = lastSpeedBitmap
-        if (cached != null && speedVal == lastSpeedValText && speedUnit == lastSpeedUnitText) {
-            return cached
-        }
-        lastSpeedValText = speedVal
-        lastSpeedUnitText = speedUnit
-        val bmp = createBitmapFromString(arrayOf(speedVal, speedUnit), size = 0.60f, px = 96, refText = "99.9")
-        lastSpeedBitmap = bmp
-        return bmp
+        val sy = dst.height() / reusableRefBounds.height()
+        val sx = minOf(dst.width() / reusableRefBounds.width(), sy * maxStretch)
+        reusableMatrix.reset()
+        reusableMatrix.postTranslate(-reusableGlyphBounds.left, -reusableGlyphBounds.top)
+        reusableMatrix.postScale(sx, sy)
+        reusableMatrix.postTranslate(dst.left + (dst.width() - reusableGlyphBounds.width() * sx) / 2f, dst.top)
+        reusableGlyphPath.transform(reusableMatrix)
+        canvas.drawPath(reusableGlyphPath, paint)
     }
 
     private fun formatSpeedComponents(bytesPerSec: Double): Pair<String, String> {
@@ -649,12 +689,18 @@ class MonitorForegroundService : Service() {
         val renderPx = max(96, cardPx)
 
         if (currentFloatingMode == "usage" || currentFloatingMode == "both") {
-            val usageBmp = createFloatingUsageBitmap(activeCpu, latestUsedMemGb, renderPx)
+            val (cpuText, memText) = formatUsageTexts(activeCpu, latestUsedMemGb)
+            val usageBmp = floatUsageIconCache.getOrRender(cpuText, memText, renderPx) { lines, px, ref ->
+                createBitmapFromString(lines, size = 0.60f, px = px, refText = ref)
+            }
             floatingUsageImageView?.setImageBitmap(usageBmp)
         }
 
         if (currentFloatingMode == "speed" || currentFloatingMode == "both") {
-            val speedBmp = createFloatingSpeedBitmap(latestDownSpeed, renderPx)
+            val (speedVal, speedUnit) = if (isNetMonEnabled) formatSpeedComponents(latestDownSpeed) else Pair("--", "KB/s")
+            val speedBmp = floatSpeedIconCache.getOrRender(speedVal, speedUnit, renderPx) { lines, px, ref ->
+                createBitmapFromString(lines, size = 0.60f, px = px, refText = ref)
+            }
             floatingSpeedImageView?.setImageBitmap(speedBmp)
         }
     }
@@ -857,48 +903,5 @@ class MonitorForegroundService : Service() {
         floatingRootView = null
         floatingUsageImageView = null
         floatingSpeedImageView = null
-    }
-
-    private var lastFloatUsageCpuText = ""
-    private var lastFloatUsageMemText = ""
-    private var lastFloatUsagePx = 0
-    private var lastFloatUsageBitmap: Bitmap? = null
-
-    private fun createFloatingUsageBitmap(cpuPercent: Double, usedMemGb: Double, px: Int): Bitmap {
-        val cpuText = if (isCpuMonEnabled) "${cpuPercent.roundToInt().coerceIn(0, 100)}%" else "--"
-        val memText = if (isMemMonEnabled) "${String.format("%.1f", usedMemGb)}G" else "--"
-        val cached = lastFloatUsageBitmap
-        if (cached != null && cpuText == lastFloatUsageCpuText && memText == lastFloatUsageMemText && px == lastFloatUsagePx) {
-            return cached
-        }
-        lastFloatUsageCpuText = cpuText
-        lastFloatUsageMemText = memText
-        lastFloatUsagePx = px
-        val bmp = createBitmapFromString(arrayOf(cpuText, memText), size = 0.60f, px = px, refText = "100%")
-        lastFloatUsageBitmap = bmp
-        return bmp
-    }
-
-    private var lastFloatSpeedValText = ""
-    private var lastFloatSpeedUnitText = ""
-    private var lastFloatSpeedPx = 0
-    private var lastFloatSpeedBitmap: Bitmap? = null
-
-    private fun createFloatingSpeedBitmap(downSpeedBytes: Double, px: Int): Bitmap {
-        val (speedVal, speedUnit) = if (isNetMonEnabled) {
-            formatSpeedComponents(downSpeedBytes)
-        } else {
-            Pair("--", "KB/s")
-        }
-        val cached = lastFloatSpeedBitmap
-        if (cached != null && speedVal == lastFloatSpeedValText && speedUnit == lastFloatSpeedUnitText && px == lastFloatSpeedPx) {
-            return cached
-        }
-        lastFloatSpeedValText = speedVal
-        lastFloatSpeedUnitText = speedUnit
-        lastFloatSpeedPx = px
-        val bmp = createBitmapFromString(arrayOf(speedVal, speedUnit), size = 0.60f, px = px, refText = "99.9")
-        lastFloatSpeedBitmap = bmp
-        return bmp
     }
 }

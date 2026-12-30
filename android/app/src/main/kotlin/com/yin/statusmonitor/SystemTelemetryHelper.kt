@@ -298,7 +298,16 @@ class CpuTelemetrySampler {
                                 prevFreqTimeMaps[i] = snap.freqTimeMap
                                 prevFreqElapsedMs[i] = nowMs
                             } else {
-                                if (freqTimeDeltaMs <= 0L) {
+                                val frozenInDeepSleep = coreHasIdleSource[i] &&
+                                    coreIdleDeltaMs == 0L &&
+                                    isFrozenAtMinFreq(snap.freqTimeMap, deltas, freqTimeDeltaMs)
+
+                                if (frozenInDeepSleep) {
+                                    // cpuidle only settles on C-state exit; zero exit delta while stuck at
+                                    // the effective lowest frequency indicates continuous deep sleep, not 100% load.
+                                    lastCoreTimeUsage[i] = 0.0
+                                    lastCoreFreqUsage[i] = 0.0
+                                } else if (freqTimeDeltaMs <= 0L) {
                                     lastCoreFreqUsage[i] = 0.0
                                 } else if (coreHasIdleSource[i] && coreIdleDeltaMs >= 0L && coreActiveMs >= 0L) {
                                     // Subtract idle time accounted in time_in_state from lowest frequency upward
@@ -391,6 +400,24 @@ class CpuTelemetrySampler {
         }
 
         return Pair(timeResult, freqResult)
+    }
+
+    // Detects cores stuck in an unsettled C-state where cpuidle shows 0 exit delta
+    // while time_in_state either stops advancing or accumulates at the effective lowest frequency.
+    private fun isFrozenAtMinFreq(
+        currFreqMap: TreeMap<Long, Long>,
+        deltas: TreeMap<Long, Long>,
+        freqTimeDeltaMs: Long
+    ): Boolean {
+        if (freqTimeDeltaMs <= 0L) return true
+        val effectiveMinFreq = currFreqMap.entries.firstOrNull { it.value > 0L }?.key ?: return false
+        var nonMinFreqMs = 0L
+        for ((freq, deltaMs) in deltas) {
+            if (freq > effectiveMinFreq) {
+                nonMinFreqMs += deltaMs
+            }
+        }
+        return (nonMinFreqMs.toDouble() / freqTimeDeltaMs.toDouble()) <= 0.05
     }
 
     private fun readCoreSnapshot(cpuIndex: Int, maxFreq: Long): CoreSnapshot {

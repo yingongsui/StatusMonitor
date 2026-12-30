@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -17,13 +17,11 @@ class AppState extends ChangeNotifier {
   bool get isMemEnabled => _isMemEnabled;
   bool get isNetEnabled => _isNetEnabled;
 
-  double _cpuInterval = 1500;
-  double _memInterval = 1500;
+  double _resourceInterval = 1500;
   double _netInterval = 1000;
 
-  double get cpuInterval => _cpuInterval;
-  double get memInterval => _memInterval;
-  double get resourceInterval => _cpuInterval;
+  double get cpuInterval => _resourceInterval;
+  double get resourceInterval => _resourceInterval;
   double get netInterval => _netInterval;
 
   // --- Status Bar Notification Settings ---
@@ -70,7 +68,6 @@ class AppState extends ChangeNotifier {
   static const String _keyMemEnabled = "settings_mem_enabled";
   static const String _keyNetEnabled = "settings_net_enabled";
   static const String _keyCpuInterval = "settings_cpu_interval";
-  static const String _keyMemInterval = "settings_mem_interval";
   static const String _keyNetInterval = "settings_net_interval";
   static const String _keyStatusBarEnabled = "settings_statusbar_enabled";
   static const String _keyStatusBarMode = "settings_statusbar_mode";
@@ -94,8 +91,7 @@ class AppState extends ChangeNotifier {
       _isMemEnabled = prefs.getBool(_keyMemEnabled) ?? true;
       _isNetEnabled = prefs.getBool(_keyNetEnabled) ?? true;
 
-      _cpuInterval = prefs.getDouble(_keyCpuInterval) ?? 1500;
-      _memInterval = prefs.getDouble(_keyMemInterval) ?? 1500;
+      _resourceInterval = prefs.getDouble(_keyCpuInterval) ?? 1500;
       _netInterval = prefs.getDouble(_keyNetInterval) ?? 1000;
 
       _isStatusBarEnabled = prefs.getBool(_keyStatusBarEnabled) ?? true;
@@ -260,13 +256,9 @@ class AppState extends ChangeNotifier {
   }
 
   void updateResourceInterval(double interval) {
-    _cpuInterval = interval;
-    _memInterval = interval;
+    _resourceInterval = interval;
     notifyListeners();
-    SharedPreferences.getInstance().then((p) {
-      p.setDouble(_keyCpuInterval, interval);
-      p.setDouble(_keyMemInterval, interval);
-    });
+    SharedPreferences.getInstance().then((p) => p.setDouble(_keyCpuInterval, interval));
   }
 
   void updateCpuSettings(bool enabled) {

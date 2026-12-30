@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
-import 'package:flutter/material.dart';
+import 'package:fl_chart/fl_chart.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:status_monitor/app_state.dart';
@@ -101,9 +102,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
 
     // 2. Sync Memory Timer
-    if (_activeMemInterval != state.memInterval || _activeMemEnabled != state.isMemEnabled) {
+    if (_activeMemInterval != state.resourceInterval || _activeMemEnabled != state.isMemEnabled) {
       _memTimer?.cancel();
-      _activeMemInterval = state.memInterval;
+      _activeMemInterval = state.resourceInterval;
       _activeMemEnabled = state.isMemEnabled;
 
       if (_activeMemEnabled) {
@@ -265,9 +266,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final state = context.watch<AppState>();
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final isFreq = state.statusBarCpuMetric == "freq";
 
     return Scaffold(
       appBar: AppBar(
@@ -305,113 +304,146 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       body: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         children: [
-          // Quick Status Overview Bar
-          _buildQuickOverview(context, state, isDark),
+          // Quick Status Overview Bar (isolated rebuilds)
+          Selector<AppState, String>(
+            selector: (_, s) {
+              final isTimeMetric = s.statusBarCpuMetric == "time";
+              final cpuVal = isTimeMetric ? s.currentCpuTimeUsage : s.currentCpuFreqUsage;
+              final cpuTag = isTimeMetric ? "Time" : "Freq";
+              final cpuStr = cpuVal.round().clamp(0, 100).toString().padLeft(3);
+              final ramStr = s.usedMemGb.clamp(0.0, 99.9).toStringAsFixed(1).padLeft(4);
+              return "CPU($cpuTag): $cpuStr% | RAM: ${ramStr}G | NET: ${s.currentTotalSpeedFormatted}";
+            },
+            builder: (context, summary, _) => _buildQuickOverview(summary, isDark),
+          ),
           const SizedBox(height: 14),
 
-          // 1. CPU Line Chart (Metric dynamically adapts to settings)
-          UsageChart(
-            title: "CPU Usage",
-            subtitle: isFreq
-                ? "Frequency-Weighted vs. Time-Occupied"
-                : "Time-Occupied vs. Frequency-Weighted",
-            spots: isFreq ? state.cpuFreqSpots : state.cpuTimeSpots,
-            secondarySpots: isFreq ? state.cpuTimeSpots : state.cpuFreqSpots,
-            primaryLabel: isFreq ? "Freq-Weighted" : "Time-Occupied",
-            secondaryLabel: isFreq ? "Time-Occupied" : "Freq-Weighted",
-            tabPrimaryLabel: isFreq ? "Freq" : "Time",
-            tabSecondaryLabel: isFreq ? "Time" : "Freq",
-            currentValue: isFreq ? state.currentCpuFreqUsage : state.currentCpuTimeUsage,
-            secondaryCurrentValue: isFreq ? state.currentCpuTimeUsage : state.currentCpuFreqUsage,
-            minVal: isFreq ? state.minCpuFreqUsage : state.minCpuTimeUsage,
-            maxVal: isFreq ? state.maxCpuFreqUsage : state.maxCpuTimeUsage,
-            avgVal: isFreq ? state.avgCpuFreqUsage : state.avgCpuTimeUsage,
-            secondaryMinVal: isFreq ? state.minCpuTimeUsage : state.minCpuFreqUsage,
-            secondaryMaxVal: isFreq ? state.maxCpuTimeUsage : state.maxCpuFreqUsage,
-            secondaryAvgVal: isFreq ? state.avgCpuTimeUsage : state.avgCpuFreqUsage,
-            primaryColor: const Color(0xFF1E90FF),
-            secondaryColor: const Color(0xFFFF9100),
-            gradientColors: const [
-              Color(0xFF0066FF),
-              Color(0xFF1E90FF),
-            ],
-            secondaryGradientColors: const [
-              Color(0xFFFF6D00),
-              Color(0xFFFFAB00),
-            ],
-            icon: Icons.memory_rounded,
-            unit: '%',
-            isEnabled: state.isCpuEnabled,
+          // 1. CPU Line Chart (rebuilds only on CPU / metric / toggle changes)
+          Selector<AppState, (String, bool, List<FlSpot>, List<FlSpot>)>(
+            selector: (_, s) => (
+              s.statusBarCpuMetric,
+              s.isCpuEnabled,
+              s.cpuTimeSpots,
+              s.cpuFreqSpots,
+            ),
+            builder: (context, _, _) {
+              final state = context.read<AppState>();
+              final isFreq = state.statusBarCpuMetric == "freq";
+              return UsageChart(
+                title: "CPU Usage",
+                subtitle: isFreq
+                    ? "Frequency-Weighted vs. Time-Occupied"
+                    : "Time-Occupied vs. Frequency-Weighted",
+                spots: isFreq ? state.cpuFreqSpots : state.cpuTimeSpots,
+                secondarySpots: isFreq ? state.cpuTimeSpots : state.cpuFreqSpots,
+                primaryLabel: isFreq ? "Freq-Weighted" : "Time-Occupied",
+                secondaryLabel: isFreq ? "Time-Occupied" : "Freq-Weighted",
+                tabPrimaryLabel: isFreq ? "Freq" : "Time",
+                tabSecondaryLabel: isFreq ? "Time" : "Freq",
+                currentValue: isFreq ? state.currentCpuFreqUsage : state.currentCpuTimeUsage,
+                secondaryCurrentValue: isFreq ? state.currentCpuTimeUsage : state.currentCpuFreqUsage,
+                minVal: isFreq ? state.minCpuFreqUsage : state.minCpuTimeUsage,
+                maxVal: isFreq ? state.maxCpuFreqUsage : state.maxCpuTimeUsage,
+                avgVal: isFreq ? state.avgCpuFreqUsage : state.avgCpuTimeUsage,
+                secondaryMinVal: isFreq ? state.minCpuTimeUsage : state.minCpuFreqUsage,
+                secondaryMaxVal: isFreq ? state.maxCpuTimeUsage : state.maxCpuFreqUsage,
+                secondaryAvgVal: isFreq ? state.avgCpuTimeUsage : state.avgCpuFreqUsage,
+                primaryColor: const Color(0xFF1E90FF),
+                secondaryColor: const Color(0xFFFF9100),
+                gradientColors: const [
+                  Color(0xFF0066FF),
+                  Color(0xFF1E90FF),
+                ],
+                secondaryGradientColors: const [
+                  Color(0xFFFF6D00),
+                  Color(0xFFFFAB00),
+                ],
+                icon: Icons.memory_rounded,
+                unit: '%',
+                isEnabled: state.isCpuEnabled,
+              );
+            },
           ),
 
-          // 2. Memory Line Chart (with RAM in GB under Min/Avg/Peak)
-          UsageChart(
-            title: "Memory Usage",
-            subtitle: "Physical RAM allocation & memory load",
-            spots: state.memSpots,
-            currentValue: state.currentMemUsage,
-            minVal: state.minMemUsage,
-            maxVal: state.maxMemUsage,
-            avgVal: state.avgMemUsage,
-            usedMemGb: state.usedMemGb,
-            totalMemGb: state.totalMemGb,
-            primaryColor: const Color(0xFFFF4081),
-            gradientColors: const [
-              Color(0xFF7928CA),
-              Color(0xFFFF0080),
-            ],
-            icon: Icons.storage_rounded,
-            unit: '%',
-            isEnabled: state.isMemEnabled,
+          // 2. Memory Line Chart (rebuilds only on memory / toggle changes)
+          Selector<AppState, (bool, List<FlSpot>, double)>(
+            selector: (_, s) => (s.isMemEnabled, s.memSpots, s.totalMemGb),
+            builder: (context, _, _) {
+              final state = context.read<AppState>();
+              return UsageChart(
+                title: "Memory Usage",
+                subtitle: "Physical RAM allocation & memory load",
+                spots: state.memSpots,
+                currentValue: state.currentMemUsage,
+                minVal: state.minMemUsage,
+                maxVal: state.maxMemUsage,
+                avgVal: state.avgMemUsage,
+                usedMemGb: state.usedMemGb,
+                totalMemGb: state.totalMemGb,
+                primaryColor: const Color(0xFFFF4081),
+                gradientColors: const [
+                  Color(0xFF7928CA),
+                  Color(0xFFFF0080),
+                ],
+                icon: Icons.storage_rounded,
+                unit: '%',
+                isEnabled: state.isMemEnabled,
+              );
+            },
           ),
 
-          // 3. Network Speed Line Chart (Download vs. Upload)
-          UsageChart(
-            title: "Network Speed",
-            subtitle: "Real-time bandwidth throughput",
-            spots: state.netDownSpots,
-            secondarySpots: state.netUpSpots,
-            primaryLabel: "Download",
-            secondaryLabel: "Upload",
-            currentValue: state.currentDownSpeedKb,
-            secondaryCurrentValue: state.currentUpSpeedKb,
-            formattedCurrentValue: state.currentDownSpeedFormatted,
-            formattedSecondaryValue: state.currentUpSpeedFormatted,
-            minVal: state.minDownSpeedKb,
-            maxVal: state.maxDownSpeedKb,
-            avgVal: state.avgDownSpeedKb,
-            secondaryMinVal: state.minUpSpeedKb,
-            secondaryMaxVal: state.maxUpSpeedKb,
-            secondaryAvgVal: state.avgUpSpeedKb,
-            statFormatter: (kb) => AppState.formatSpeed(kb * 1024.0),
-            primaryColor: const Color(0xFF00E676),
-            secondaryColor: const Color(0xFF7C4DFF),
-            gradientColors: const [
-              Color(0xFF00B0FF),
-              Color(0xFF00E676),
-            ],
-            secondaryGradientColors: const [
-              Color(0xFF651FFF),
-              Color(0xFFB388FF),
-            ],
-            icon: Icons.wifi_rounded,
-            unit: ' KB/s',
-            fixedMaxY: null,
-            isEnabled: state.isNetEnabled,
+          // 3. Network Speed Line Chart (rebuilds only on network / toggle changes)
+          Selector<AppState, (bool, List<FlSpot>, List<FlSpot>, double, double)>(
+            selector: (_, s) => (
+              s.isNetEnabled,
+              s.netDownSpots,
+              s.netUpSpots,
+              s.currentDownSpeedBytes,
+              s.currentUpSpeedBytes,
+            ),
+            builder: (context, _, _) {
+              final state = context.read<AppState>();
+              return UsageChart(
+                title: "Network Speed",
+                subtitle: "Real-time bandwidth throughput",
+                spots: state.netDownSpots,
+                secondarySpots: state.netUpSpots,
+                primaryLabel: "Download",
+                secondaryLabel: "Upload",
+                currentValue: state.currentDownSpeedKb,
+                secondaryCurrentValue: state.currentUpSpeedKb,
+                formattedCurrentValue: state.currentDownSpeedFormatted,
+                formattedSecondaryValue: state.currentUpSpeedFormatted,
+                minVal: state.minDownSpeedKb,
+                maxVal: state.maxDownSpeedKb,
+                avgVal: state.avgDownSpeedKb,
+                secondaryMinVal: state.minUpSpeedKb,
+                secondaryMaxVal: state.maxUpSpeedKb,
+                secondaryAvgVal: state.avgUpSpeedKb,
+                statFormatter: (kb) => AppState.formatSpeed(kb * 1024.0),
+                primaryColor: const Color(0xFF00E676),
+                secondaryColor: const Color(0xFF7C4DFF),
+                gradientColors: const [
+                  Color(0xFF00B0FF),
+                  Color(0xFF00E676),
+                ],
+                secondaryGradientColors: const [
+                  Color(0xFF651FFF),
+                  Color(0xFFB388FF),
+                ],
+                icon: Icons.wifi_rounded,
+                unit: ' KB/s',
+                fixedMaxY: null,
+                isEnabled: state.isNetEnabled,
+              );
+            },
           ),
         ],
       ),
     );
   }
 
-  Widget _buildQuickOverview(BuildContext context, AppState state, bool isDark) {
-    final isTimeMetric = state.statusBarCpuMetric == "time";
-    final cpuVal = isTimeMetric ? state.currentCpuTimeUsage : state.currentCpuFreqUsage;
-    final cpuTag = isTimeMetric ? "Time" : "Freq";
-    final cpuStr = cpuVal.round().clamp(0, 100).toString().padLeft(3);
-    final ramStr = state.usedMemGb.clamp(0.0, 99.9).toStringAsFixed(1).padLeft(4);
-    final netStr = state.currentTotalSpeedFormatted;
-
+  Widget _buildQuickOverview(String summary, bool isDark) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
@@ -451,7 +483,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               fit: BoxFit.scaleDown,
               alignment: Alignment.centerRight,
               child: Text(
-                "CPU($cpuTag): $cpuStr% | RAM: ${ramStr}G | NET: $netStr",
+                summary,
                 style: TextStyle(
                   fontSize: 11,
                   fontFamily: 'monospace',
@@ -530,89 +562,38 @@ class SettingsDrawer extends StatelessWidget {
               SystemService.syncFromAppState(state);
             },
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-            child: DropdownButtonFormField<String>(
-              isExpanded: true,
-              initialValue: state.statusBarMode,
-              decoration: const InputDecoration(
-                labelText: "Status Bar Icon Mode",
-                border: OutlineInputBorder(),
-                isDense: true,
-              ),
-              items: const [
-                DropdownMenuItem(
-                  value: "usage",
-                  child: Text(
-                    "Resource Usage (CPU / RAM)",
-                    style: TextStyle(fontSize: 13),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                DropdownMenuItem(
-                  value: "speed",
-                  child: Text(
-                    "Network Speed (Value / Unit)",
-                    style: TextStyle(fontSize: 13),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                DropdownMenuItem(
-                  value: "both",
-                  child: Text(
-                    "Both Icons (Dual Status Bar)",
-                    style: TextStyle(fontSize: 13),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-              onChanged: state.isStatusBarEnabled
-                  ? (newMode) {
-                      if (newMode != null) {
-                        state.updateStatusBarSettings(state.isStatusBarEnabled, newMode, state.statusBarCpuMetric);
-                        SystemService.syncFromAppState(state);
-                      }
+          _buildDropdown(
+            label: "Status Bar Icon Mode",
+            value: state.statusBarMode,
+            items: const [
+              ("usage", "Resource Usage (CPU / RAM)"),
+              ("speed", "Network Speed (Value / Unit)"),
+              ("both", "Both Icons (Dual Status Bar)"),
+            ],
+            onChanged: state.isStatusBarEnabled
+                ? (newMode) {
+                    if (newMode != null) {
+                      state.updateStatusBarSettings(state.isStatusBarEnabled, newMode, state.statusBarCpuMetric);
+                      SystemService.syncFromAppState(state);
                     }
-                  : null,
-            ),
+                  }
+                : null,
           ),
           const SizedBox(height: 8),
           // CPU Metric Selection for Graph & Status Bar
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-            child: DropdownButtonFormField<String>(
-              isExpanded: true,
-              initialValue: state.statusBarCpuMetric,
-              decoration: const InputDecoration(
-                labelText: "CPU Metric (Graph & Status Bar)",
-                border: OutlineInputBorder(),
-                isDense: true,
-              ),
-              items: const [
-                DropdownMenuItem(
-                  value: "time",
-                  child: Text(
-                    "Time-Occupied (Jiffies / Active)",
-                    style: TextStyle(fontSize: 13),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                DropdownMenuItem(
-                  value: "freq",
-                  child: Text(
-                    "Frequency-Weighted (DVFS / Capacity)",
-                    style: TextStyle(fontSize: 13),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-              onChanged: (newMetric) {
-                if (newMetric != null) {
-                  state.updateStatusBarSettings(state.isStatusBarEnabled, state.statusBarMode, newMetric);
-                  SystemService.syncFromAppState(state);
-                }
-              },
-            ),
+          _buildDropdown(
+            label: "CPU Metric (Graph & Status Bar)",
+            value: state.statusBarCpuMetric,
+            items: const [
+              ("time", "Time-Occupied (cpuidle / Active)"),
+              ("freq", "Frequency-Weighted (DVFS / Capacity)"),
+            ],
+            onChanged: (newMetric) {
+              if (newMetric != null) {
+                state.updateStatusBarSettings(state.isStatusBarEnabled, state.statusBarMode, newMetric);
+                SystemService.syncFromAppState(state);
+              }
+            },
           ),
 
           const Divider(),
@@ -665,51 +646,22 @@ class SettingsDrawer extends StatelessWidget {
               SystemService.syncFromAppState(state);
             },
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-            child: DropdownButtonFormField<String>(
-              isExpanded: true,
-              initialValue: state.floatingMode,
-              decoration: const InputDecoration(
-                labelText: "Floating Window Mode",
-                border: OutlineInputBorder(),
-                isDense: true,
-              ),
-              items: const [
-                DropdownMenuItem(
-                  value: "usage",
-                  child: Text(
-                    "Resource Usage (CPU / RAM)",
-                    style: TextStyle(fontSize: 13),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                DropdownMenuItem(
-                  value: "speed",
-                  child: Text(
-                    "Network Speed (Value / Unit)",
-                    style: TextStyle(fontSize: 13),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                DropdownMenuItem(
-                  value: "both",
-                  child: Text(
-                    "Both Windows (Side-by-side)",
-                    style: TextStyle(fontSize: 13),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-              onChanged: state.isFloatingEnabled
-                  ? (newMode) {
-                      if (newMode != null) {
-                        state.updateFloatingSettings(mode: newMode);
-                        SystemService.syncFromAppState(state);
-                      }
+          _buildDropdown(
+            label: "Floating Window Mode",
+            value: state.floatingMode,
+            items: const [
+              ("usage", "Resource Usage (CPU / RAM)"),
+              ("speed", "Network Speed (Value / Unit)"),
+              ("both", "Both Windows (Side-by-side)"),
+            ],
+            onChanged: state.isFloatingEnabled
+                ? (newMode) {
+                    if (newMode != null) {
+                      state.updateFloatingSettings(mode: newMode);
+                      SystemService.syncFromAppState(state);
                     }
-                  : null,
-            ),
+                  }
+                : null,
           ),
           const SizedBox(height: 8),
           _buildCustomSlider(
@@ -878,7 +830,7 @@ class SettingsDrawer extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      "v2.1.0 • Real-time System Monitor",
+                      "v2.1.1 • Real-time System Monitor",
                       style: TextStyle(
                         fontSize: 11,
                         color: isDark ? Colors.white54 : Colors.black54,
@@ -1010,6 +962,39 @@ class SettingsDrawer extends StatelessWidget {
     );
   }
 
+  Widget _buildDropdown({
+    required String label,
+    required String value,
+    required List<(String, String)> items,
+    required ValueChanged<String?>? onChanged,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      child: DropdownButtonFormField<String>(
+        isExpanded: true,
+        initialValue: value,
+        decoration: InputDecoration(
+          labelText: label,
+          border: const OutlineInputBorder(),
+          isDense: true,
+        ),
+        items: items
+            .map(
+              (item) => DropdownMenuItem(
+                value: item.$1,
+                child: Text(
+                  item.$2,
+                  style: const TextStyle(fontSize: 13),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            )
+            .toList(),
+        onChanged: onChanged,
+      ),
+    );
+  }
+
   Widget _buildSlider(
     BuildContext context,
     String label,
@@ -1017,39 +1002,16 @@ class SettingsDrawer extends StatelessWidget {
     bool isEnabled,
     Function(double) onChanged,
   ) {
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 13,
-                  color: isEnabled ? null : Colors.grey,
-                ),
-              ),
-              Text(
-                "${value.toInt()} ms",
-                style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontFamily: 'monospace',
-                  color: isEnabled ? Theme.of(context).colorScheme.primary : Colors.grey,
-                ),
-              ),
-            ],
-          ),
-        ),
-        Slider(
-          min: 500,
-          max: 3000,
-          divisions: 5,
-          value: value,
-          onChanged: isEnabled ? onChanged : null,
-        ),
-      ],
+    return _buildCustomSlider(
+      context,
+      label,
+      "${value.toInt()} ms",
+      value,
+      500,
+      3000,
+      5,
+      isEnabled,
+      onChanged,
     );
   }
 

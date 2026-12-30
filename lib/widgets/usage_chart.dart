@@ -1,25 +1,23 @@
 import 'dart:math';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:fl_chart/fl_chart.dart';
-import 'package:provider/provider.dart';
-import '../app_state.dart';
 
 enum ChartDisplayMode { both, primary, secondary }
 
 class UsageChart extends StatefulWidget {
   final String title;
   final String? subtitle;
-  final List<FlSpot>? spots;
+  final List<FlSpot> spots;
   final List<FlSpot>? secondarySpots;
   final String primaryLabel;
   final String secondaryLabel;
-  final double? currentValue;
+  final double currentValue;
   final double? secondaryCurrentValue;
   final String? formattedCurrentValue;
   final String? formattedSecondaryValue;
-  final double? minVal;
-  final double? maxVal;
-  final double? avgVal;
+  final double minVal;
+  final double maxVal;
+  final double avgVal;
   final double? secondaryMinVal;
   final double? secondaryMaxVal;
   final double? secondaryAvgVal;
@@ -43,19 +41,19 @@ class UsageChart extends StatefulWidget {
     super.key,
     required this.title,
     this.subtitle,
-    this.spots,
+    required this.spots,
     this.secondarySpots,
     this.primaryLabel = "Primary",
     this.secondaryLabel = "Secondary",
     this.tabPrimaryLabel,
     this.tabSecondaryLabel,
-    this.currentValue,
+    required this.currentValue,
     this.secondaryCurrentValue,
     this.formattedCurrentValue,
     this.formattedSecondaryValue,
-    this.minVal,
-    this.maxVal,
-    this.avgVal,
+    required this.minVal,
+    required this.maxVal,
+    required this.avgVal,
     this.secondaryMinVal,
     this.secondaryMaxVal,
     this.secondaryAvgVal,
@@ -91,53 +89,20 @@ class _UsageChartState extends State<UsageChart> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final state = context.watch<AppState>();
 
     final isMemory = widget.title.toLowerCase().contains("memory");
     final isNetwork = widget.title.toLowerCase().contains("network");
 
-    final effectiveSpots = widget.spots ??
-        (isNetwork
-            ? state.netDownSpots
-            : (isMemory ? state.memSpots : state.cpuTimeSpots));
-
-    final effectiveSecSpots = widget.secondarySpots ??
-        (isNetwork
-            ? state.netUpSpots
-            : (isMemory ? null : state.cpuFreqSpots));
-
-    final effectiveCurrent = widget.currentValue ??
-        (isNetwork
-            ? state.currentDownSpeedKb
-            : (isMemory ? state.currentMemUsage : state.currentCpuTimeUsage));
-
-    final effectiveSecCurrent = widget.secondaryCurrentValue ??
-        (isNetwork
-            ? state.currentUpSpeedKb
-            : (isMemory ? 0.0 : state.currentCpuFreqUsage));
-
-    final effectiveMin = widget.minVal ??
-        (isNetwork
-            ? state.minDownSpeedKb
-            : (isMemory ? state.minMemUsage : state.minCpuTimeUsage));
-
-    final effectiveMax = widget.maxVal ??
-        (isNetwork
-            ? state.maxDownSpeedKb
-            : (isMemory ? state.maxMemUsage : state.maxCpuTimeUsage));
-
-    final effectiveAvg = widget.avgVal ??
-        (isNetwork
-            ? state.avgDownSpeedKb
-            : (isMemory ? state.avgMemUsage : state.avgCpuTimeUsage));
-
-    final effectiveEnabled = widget.isEnabled &&
-        (isNetwork
-            ? state.isNetEnabled
-            : (isMemory ? state.isMemEnabled : state.isCpuEnabled));
-
-    final effectiveUsedGb = widget.usedMemGb ?? (isMemory ? state.usedMemGb : null);
-    final effectiveTotalGb = widget.totalMemGb ?? (isMemory ? state.totalMemGb : null);
+    final effectiveSpots = widget.spots;
+    final effectiveSecSpots = widget.secondarySpots;
+    final effectiveCurrent = widget.currentValue;
+    final effectiveSecCurrent = widget.secondaryCurrentValue ?? 0.0;
+    final effectiveMin = widget.minVal;
+    final effectiveMax = widget.maxVal;
+    final effectiveAvg = widget.avgVal;
+    final effectiveEnabled = widget.isEnabled;
+    final effectiveUsedGb = widget.usedMemGb;
+    final effectiveTotalGb = widget.totalMemGb;
 
     final List<Color> primGrad = widget.gradientColors ?? [
       widget.primaryColor.withValues(alpha: 0.8),
@@ -457,7 +422,7 @@ class _UsageChartState extends State<UsageChart> {
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
                   child: Text(
-                    "↓ ${state.currentDownSpeedFormatted}  |  ↑ ${state.currentUpSpeedFormatted}",
+                    "↓ ${widget.formattedCurrentValue ?? "${effectiveCurrent.toStringAsFixed(1)} KB/s"}  |  ↑ ${widget.formattedSecondaryValue ?? "${effectiveSecCurrent.toStringAsFixed(1)} KB/s"}",
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
